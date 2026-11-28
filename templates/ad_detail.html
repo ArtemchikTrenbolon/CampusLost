@@ -35,6 +35,10 @@
 
   <h2 class="h5 mt-4">Описание</h2>
   <p id="adDescription" style="white-space: pre-line;"></p>
+  <div id="matchesBox" class="d-none mt-5">
+    <h2 class="h5">Возможные совпадения</h2>
+    <div id="matchesList" class="row row-cols-1 row-cols-md-2 g-3 mt-1"></div>
+  </div>
 </div>
 {% endblock %}
 
@@ -52,6 +56,55 @@
 
   function setText(id, text) {
     document.getElementById(id).textContent = text || '—';
+  }
+ 
+
+  function escapeHtml(text) {
+    const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return String(text ?? '').replace(/[&<>"']/g, ch => map[ch]);
+  }
+
+  function matchHtml(m) {
+    const ad = m.ad;
+    const photo = ad.photos.length
+      ? `<img src="${escapeHtml(ad.photos[0].image)}" class="match-img" alt="${escapeHtml(ad.title)}">`
+      : '<div class="match-img match-noimg">Нет фото</div>';
+    const badge = m.score >= 80 ? 'bg-success' : 'bg-warning text-dark';
+    return `
+      <div class="col">
+        <div class="card h-100 shadow-sm">
+          <div class="d-flex">
+            ${photo}
+            <div class="card-body py-2">
+              <span class="badge ${badge} mb-1">Совпадение ${m.score}%</span>
+              <h3 class="h6 mb-1">
+                <a href="/ads/${ad.id}/" class="stretched-link text-decoration-none text-dark">${escapeHtml(ad.title)}</a>
+              </h3>
+              <div class="small text-muted">${escapeHtml(ad.category_name)} · ${escapeHtml(ad.building_name)}</div>
+              <div class="small text-muted">${new Date(ad.event_date).toLocaleDateString('ru-RU')} · ${escapeHtml(ad.author_name)}</div>
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  async function loadMatches(ad) {
+    const box = document.getElementById('matchesBox');
+    const list = document.getElementById('matchesList');
+    box.classList.remove('d-none');
+
+    if (ad.status !== 'active') {
+      list.innerHTML = '<div class="col-12 text-muted">Подбор совпадений начнётся после публикации объявления.</div>';
+      return;
+    }
+    try {
+      const matches = await API.request(`/ads/${adId}/matches/`);
+      list.innerHTML = matches.length
+        ? matches.map(matchHtml).join('')
+        : '<div class="col-12 text-muted">Пока подходящих объявлений нет. Мы сообщим, когда они появятся.</div>';
+    } catch (err) {
+      list.innerHTML = `<div class="col-12 text-danger">${escapeHtml(API.formatError(err))}</div>`;
+    }
   }
 
   function render(ad) {
@@ -96,6 +149,7 @@
     const user = API.getUser();
     const canManage = user && (user.id === ad.author || ['moderator', 'admin'].includes(user.role));
     document.getElementById('ownerActions').classList.toggle('d-none', !canManage);
+        if (canManage) loadMatches(ad);
 
     document.getElementById('adBox').classList.remove('d-none');
   }
