@@ -2,7 +2,7 @@ import re
 
 from django.db.models import Q
 
-from .models import Ad, Match
+from .models import Ad, Match, Notification
 
 MIN_SCORE = 60
 
@@ -48,6 +48,19 @@ def calculate_score(lost, found):
     score += min(shared, 2) * 5
     return score
 
+def _notify(match):
+    """Сообщаем авторам обоих объявлений о новом совпадении."""
+    lost, found = match.lost_ad, match.found_ad
+    Notification.objects.bulk_create([
+        Notification(
+            user=lost.author,
+            text=f'К вашему объявлению «{lost.title}» подобрано возможное совпадение: «{found.title}»'[:255],
+        ),
+        Notification(
+            user=found.author,
+            text=f'К вашему объявлению «{found.title}» подобрано возможное совпадение: «{lost.title}»'[:255],
+        ),
+    ])
 
 def update_matches(ad):
     """Пересчитывает совпадения для активного объявления.
@@ -72,6 +85,7 @@ def update_matches(ad):
         keep_ids.append(match.id)
         if created:
             new_matches.append(match)
+            _notify(match)
 
     # Убираем устаревшие предложения (объявление отредактировали, категория сменилась)
     (Match.objects
