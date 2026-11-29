@@ -64,12 +64,18 @@
     return String(text ?? '').replace(/[&<>"']/g, ch => map[ch]);
   }
 
-  function matchHtml(m) {
-    const ad = m.ad;
-    const photo = ad.photos.length
+    function matchHtml(m, own, canContact) {
+      const ad = m.ad;
+      const photo = ad.photos.length
       ? `<img src="${escapeHtml(ad.photos[0].image)}" class="match-img" alt="${escapeHtml(ad.title)}">`
       : '<div class="match-img match-noimg">Нет фото</div>';
     const badge = m.score >= 80 ? 'bg-success' : 'bg-warning text-dark';
+    const lostId = own.type === 'lost' ? own.id : ad.id;
+    const foundId = own.type === 'lost' ? ad.id : own.id;
+    const contactBtn = canContact
+      ? `<button type="button" class="btn btn-sm btn-primary mt-2 position-relative contact-btn"
+                 style="z-index: 2;" data-lost="${lostId}" data-found="${foundId}">Связаться</button>`
+      : '';
     return `
       <div class="col">
         <div class="card h-100 shadow-sm">
@@ -82,6 +88,7 @@
               </h3>
               <div class="small text-muted">${escapeHtml(ad.category_name)} · ${escapeHtml(ad.building_name)}</div>
               <div class="small text-muted">${new Date(ad.event_date).toLocaleDateString('ru-RU')} · ${escapeHtml(ad.author_name)}</div>
+              ${contactBtn}
             </div>
           </div>
         </div>
@@ -91,17 +98,42 @@
   async function loadMatches(ad) {
     const box = document.getElementById('matchesBox');
     const list = document.getElementById('matchesList');
-    box.classList.remove('d-none');
 
-    if (ad.status !== 'active') {
+    if (ad.status === 'pending') {
+      box.classList.remove('d-none');
       list.innerHTML = '<div class="col-12 text-muted">Подбор совпадений начнётся после публикации объявления.</div>';
       return;
     }
+    if (ad.status !== 'active') return;  // в процессе возврата, возвращено или снято
+
+    box.classList.remove('d-none');
+    const user = API.getUser();
+    const canContact = !!user && user.id === ad.author;
     try {
       const matches = await API.request(`/ads/${adId}/matches/`);
       list.innerHTML = matches.length
-        ? matches.map(matchHtml).join('')
+        ? matches.map(m => matchHtml(m, ad, canContact)).join('')
         : '<div class="col-12 text-muted">Пока подходящих объявлений нет. Мы сообщим, когда они появятся.</div>';
+
+      list.querySelectorAll('.contact-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          if (!confirm('Отправить запрос на связь автору этого объявления?')) return;
+          btn.disabled = true;
+          try {
+            const ret = await API.request('/returns/', {
+              method: 'POST',
+              body: JSON.stringify({
+                lost_ad: Number(btn.dataset.lost),
+                found_ad: Number(btn.dataset.found),
+              }),
+            });
+            window.location.href = `/returns/${ret.id}/`;
+          } catch (err) {
+            alert(API.formatError(err));
+            btn.disabled = false;
+          }
+        });
+      });
     } catch (err) {
       list.innerHTML = `<div class="col-12 text-danger">${escapeHtml(API.formatError(err))}</div>`;
     }
