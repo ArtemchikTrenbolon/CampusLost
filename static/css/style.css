@@ -55,3 +55,61 @@
   color: #6c757d;
   font-size: 0.8rem;
 }
+
+.ret-steps {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.ret-step {
+  flex: 1 1 140px;
+  text-align: center;
+  padding: 0.5rem;
+  border-radius: 0.5rem;
+  background: #e9ecef;
+  color: #6c757d;
+  font-size: 0.9rem;
+}
+
+.ret-step.done {
+  background: #cfe2ff;
+  color: #0a58ca;
+}
+
+.ret-step.active {
+  background: #0d6efd;
+  color: #fff;
+  font-weight: 600;
+}
+
+.chat-box {
+  height: 320px;
+  overflow-y: auto;
+  background: #f8f9fa;
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+}
+
+.chat-msg {
+  max-width: 80%;
+  padding: 0.4rem 0.75rem;
+  border-radius: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.chat-msg.mine {
+  background: #0d6efd;
+  color: #fff;
+  margin-left: auto;
+}
+
+.chat-msg.theirs {
+  background: #fff;
+  border: 1px solid #dee2e6;
+}
+
+.chat-time {
+  font-size: 0.7rem;
+  opacity: 0.7;
+}

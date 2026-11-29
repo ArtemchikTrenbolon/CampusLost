@@ -13,7 +13,8 @@ urlpatterns = [
     path('api/', include('ads.urls')),
     path('ads/new/', TemplateView.as_view(template_name='ad_create.html'), name='ad_create_page'),
     path('ads/<int:pk>/', TemplateView.as_view(template_name='ad_detail.html'), name='ad_detail_page'),
-    
+    path('returns/<int:pk>/', TemplateView.as_view(template_name='return_detail.html'), name='return_detail_page'),
+
     path('', TemplateView.as_view(template_name='index.html'), name='index'),
     path('login/', TemplateView.as_view(template_name='login.html'), name='login_page'),
     path('register/', TemplateView.as_view(template_name='register.html'), name='register_page'),

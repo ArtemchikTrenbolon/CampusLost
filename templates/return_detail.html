@@ -1,0 +1,251 @@
+{% extends 'base.html' %}
+{% block title %}Возврат вещи | CampusLost{% endblock %}
+{% block content %}
+<div id="retError" class="alert alert-danger d-none"></div>
+
+<div id="retBox" class="d-none">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h1 class="h3 mb-0">Возврат вещи</h1>
+    <span id="retStatus" class="badge fs-6"></span>
+  </div>
+
+  <div id="steps" class="ret-steps mb-4"></div>
+
+  <div class="row g-4">
+    <div class="col-lg-5">
+      <div class="card shadow-sm mb-3">
+        <div class="card-body">
+          <h2 class="h6 text-muted">Объявления</h2>
+          <p class="mb-1"><span class="badge bg-danger">Потеряно</span> <a id="lostLink" href="#"></a></p>
+          <p class="mb-3"><span class="badge bg-success">Найдено</span> <a id="foundLink" href="#"></a></p>
+          <h2 class="h6 text-muted">Вторая сторона</h2>
+          <p class="mb-1" id="otherName"></p>
+          <p class="mb-0" id="otherEmail"></p>
+        </div>
+      </div>
+      <div class="card shadow-sm">
+        <div class="card-body" id="actions"></div>
+      </div>
+    </div>
+
+    <div class="col-lg-7">
+      <div class="card shadow-sm">
+        <div class="card-body">
+          <h2 class="h6 text-muted">Чат</h2>
+          <div id="chatBox" class="chat-box mb-3"></div>
+          <form id="chatForm" class="d-flex gap-2 d-none">
+            <input type="text" class="form-control" id="chatText" maxlength="1000"
+                   placeholder="Напишите сообщение" autocomplete="off" required>
+            <button type="submit" class="btn btn-primary">Отправить</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  if (!API.getToken()) {
+    window.location.href = '/login/';
+  }
+
+  const retId = Number(window.location.pathname.split('/').filter(Boolean).pop());
+  const STATUS_BADGE = {
+    requested: 'bg-warning text-dark',
+    contact: 'bg-info text-dark',
+    completed: 'bg-success',
+    cancelled: 'bg-secondary',
+  };
+  const STEPS = [
+    { key: 'requested', label: 'Запрос отправлен' },
+    { key: 'contact', label: 'Контакт установлен' },
+    { key: 'completed', label: 'Вещь возвращена' },
+  ];
+  const CHAT_STATUSES = ['contact', 'completed'];
+
+  let current = null;
+  let lastJson = '';
+  let lastMsgCount = -1;
+
+  function escapeHtml(text) {
+    const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return String(text ?? '').replace(/[&<>"']/g, ch => map[ch]);
+  }
+
+  function confirmBadge(done) {
+    return done
+      ? '<span class="badge bg-success">подтверждено</span>'
+      : '<span class="badge bg-secondary">ожидается</span>';
+  }
+
+  function renderSteps(r) {
+    const idx = STEPS.findIndex(s => s.key === r.status);
+    document.getElementById('steps').innerHTML = STEPS.map((s, i) => {
+      let cls = '';
+      if (r.status !== 'cancelled') cls = i < idx ? 'done' : (i === idx ? 'active' : '');
+      return `<div class="ret-step ${cls}">${i + 1}. ${s.label}</div>`;
+    }).join('');
+  }
+
+  function renderActions(r) {
+    const parts = [];
+    const isMod = r.my_role === 'moderator';
+
+    if (isMod) {
+      parts.push('<p class="text-muted mb-0">Вы просматриваете возврат как модератор.</p>');
+    } else if (r.status === 'requested') {
+      if (r.is_initiator) {
+        parts.push('<p class="text-muted">Запрос отправлен. Ждём, пока вторая сторона его примет.</p>');
+        parts.push('<button class="btn btn-outline-danger" data-action="cancel">Отменить запрос</button>');
+      } else {
+        parts.push('<p>Вам предлагают связаться по этой вещи. Примите запрос, чтобы открыть контакты и чат.</p>');
+        parts.push('<button class="btn btn-success me-2" data-action="accept">Принять запрос</button>');
+        parts.push('<button class="btn btn-outline-danger" data-action="cancel">Отклонить</button>');
+      }
+    } else if (r.status === 'contact') {
+      const isOwner = r.my_role === 'owner';
+      const mineDone = isOwner ? r.owner_confirmed : r.finder_confirmed;
+      parts.push(`
+        <ul class="list-unstyled small">
+          <li class="mb-1">Нашедший передал вещь: ${confirmBadge(r.finder_confirmed)}</li>
+          <li>Владелец получил вещь: ${confirmBadge(r.owner_confirmed)}</li>
+        </ul>`);
+      if (mineDone) {
+        parts.push('<p class="text-muted">Вы подтвердили. Ждём вторую сторону.</p>');
+      } else {
+        const label = isOwner ? 'Я получил вещь' : 'Я передал вещь';
+        const question = isOwner
+          ? 'Подтвердить, что вы получили свою вещь?'
+          : 'Подтвердить, что вы передали вещь владельцу?';
+        parts.push(`<button class="btn btn-success me-2" data-action="confirm"
+                            data-question="${escapeHtml(question)}">${label}</button>`);
+      }
+      parts.push('<button class="btn btn-outline-danger" data-action="cancel">Отменить возврат</button>');
+    } else if (r.status === 'completed') {
+      const date = r.completed_at ? new Date(r.completed_at).toLocaleString('ru-RU') : '';
+      parts.push(`<p class="text-success mb-0">Возврат завершён ${escapeHtml(date)}. Спасибо, что помогли вернуть вещь!</p>`);
+    } else {
+      parts.push('<p class="text-muted mb-0">Возврат отменён. Объявления снова доступны в ленте.</p>');
+    }
+    document.getElementById('actions').innerHTML = parts.join('');
+  }
+
+  function render(r) {
+    document.getElementById('retBox').classList.remove('d-none');
+
+    const statusEl = document.getElementById('retStatus');
+    statusEl.textContent = r.status_display;
+    statusEl.className = 'badge fs-6 ' + (STATUS_BADGE[r.status] || 'bg-secondary');
+
+    renderSteps(r);
+
+    const lost = document.getElementById('lostLink');
+    lost.textContent = r.lost_ad_title;
+    lost.href = `/ads/${r.lost_ad}/`;
+    const found = document.getElementById('foundLink');
+    found.textContent = r.found_ad_title;
+    found.href = `/ads/${r.found_ad}/`;
+
+    const other = r.other_user || {};
+    document.getElementById('otherName').textContent = other.name || '—';
+    document.getElementById('otherEmail').innerHTML = other.email
+      ? `<a href="mailto:${escapeHtml(other.email)}">${escapeHtml(other.email)}</a>`
+      : '<span class="text-muted small">Контакты откроются после того, как вторая сторона примет запрос</span>';
+
+    renderActions(r);
+
+    const chatOpen = CHAT_STATUSES.includes(r.status);
+    const canWrite = r.status === 'contact' && r.my_role !== 'moderator';
+    document.getElementById('chatForm').classList.toggle('d-none', !canWrite);
+    lastMsgCount = -1;
+    if (!chatOpen) {
+      document.getElementById('chatBox').innerHTML = r.status === 'requested'
+        ? '<div class="text-muted">Чат откроется после того, как вторая сторона примет запрос.</div>'
+        : '<div class="text-muted">Возврат отменён.</div>';
+    }
+  }
+
+  function msgHtml(m) {
+    const time = new Date(m.created_at).toLocaleString('ru-RU',
+      { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    return `
+      <div class="chat-msg ${m.is_mine ? 'mine' : 'theirs'}">
+        <div class="small fw-semibold">${m.is_mine ? 'Вы' : escapeHtml(m.sender_name)}</div>
+        <div style="white-space: pre-line;">${escapeHtml(m.text)}</div>
+        <div class="chat-time text-end">${time}</div>
+      </div>`;
+  }
+
+  async function loadMessages() {
+    if (!current || !CHAT_STATUSES.includes(current.status)) return;
+    const msgs = await API.request(`/returns/${retId}/messages/`);
+    if (msgs.length === lastMsgCount) return;
+    lastMsgCount = msgs.length;
+    const box = document.getElementById('chatBox');
+    box.innerHTML = msgs.length
+      ? msgs.map(msgHtml).join('')
+      : '<div class="text-muted">Сообщений пока нет. Напишите первым и договоритесь о встрече.</div>';
+    box.scrollTop = box.scrollHeight;
+  }
+
+  async function refresh(force = false) {
+    try {
+      const r = await API.request(`/returns/${retId}/`);
+      const json = JSON.stringify(r);
+      if (force || json !== lastJson) {
+        lastJson = json;
+        current = r;
+        render(r);
+      }
+      await loadMessages();
+    } catch (err) {
+      if (!current) {
+        const box = document.getElementById('retError');
+        box.textContent = err.status === 404
+          ? 'Возврат не найден или у вас нет к нему доступа'
+          : API.formatError(err);
+        box.classList.remove('d-none');
+      }
+    }
+  }
+
+  document.getElementById('actions').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-action]');
+    if (!btn) return;
+    const action = btn.dataset.action;
+    if (action === 'cancel' && !confirm('Отменить возврат? Объявления снова станут активными.')) return;
+    if (action === 'confirm' && !confirm(btn.dataset.question)) return;
+    btn.disabled = true;
+    try {
+      await API.request(`/returns/${retId}/${action}/`, { method: 'POST' });
+      await refresh(true);
+    } catch (err) {
+      alert(API.formatError(err));
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById('chatForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('chatText');
+    const text = input.value.trim();
+    if (!text) return;
+    try {
+      await API.request(`/returns/${retId}/messages/`, {
+        method: 'POST',
+        body: JSON.stringify({ text }),
+      });
+      input.value = '';
+      lastMsgCount = -1;
+      await loadMessages();
+    } catch (err) {
+      alert(API.formatError(err));
+    }
+  });
+
+  refresh(true);
+  setInterval(() => refresh(), 5000);  // простое обновление раз в 5 секунд
+</script>
+{% endblock %}
