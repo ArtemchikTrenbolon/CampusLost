@@ -1,0 +1,63 @@
+from rest_framework import serializers
+
+from .models import Ad, Match, ReturnRequest
+
+
+class ReturnCreateSerializer(serializers.Serializer):
+    lost_ad = serializers.PrimaryKeyRelatedField(
+        queryset=Ad.objects.filter(type=Ad.Type.LOST, status=Ad.Status.ACTIVE))
+    found_ad = serializers.PrimaryKeyRelatedField(
+        queryset=Ad.objects.filter(type=Ad.Type.FOUND, status=Ad.Status.ACTIVE))
+
+    def validate(self, attrs):
+        user = self.context['request'].user
+        lost, found = attrs['lost_ad'], attrs['found_ad']
+        if user.id not in (lost.author_id, found.author_id):
+            raise serializers.ValidationError('Начать возврат можно только по своему объявлению')
+        if lost.author_id == found.author_id:
+            raise serializers.ValidationError('Нельзя связать два своих объявления')
+        has_match = (Match.objects
+                     .filter(lost_ad=lost, found_ad=found)
+                     .exclude(status=Match.Status.DISMISSED)
+                     .exists())
+        if not has_match:
+            raise serializers.ValidationError('Для этих объявлений нет подобранного совпадения')
+        return attrs
+
+
+class ReturnRequestSerializer(serializers.ModelSerializer):
+    lost_ad_title = serializers.CharField(source='lost_ad.title', read_only=True)
+    found_ad_title = serializers.CharField(source='found_ad.title', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    my_role = serializers.SerializerMethodField()
+    other_user = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ReturnRequest
+        fields = (
+            'id', 'lost_ad', 'lost_ad_title', 'found_ad', 'found_ad_title',
+            'status', 'status_display', 'finder_confirmed', 'owner_confirmed',
+            'my_role', 'other_user', 'created_at', 'completed_at',
+        )
+        read_only_fields = fields
+
+    def get_my_role(self, obj) -> str:
+        user = self.context['request'].user
+        if obj.lost_ad.author_id == user.id:
+            return 'owner'      # потерял вещь
+        if obj.found_ad.author_id == user.id:
+            return 'finder'     # нашёл вещь
+        return 'moderator'
+
+    def get_other_user(self, obj) -> dict:
+        user = self.context['request'].user
+        if obj.lost_ad.author_id == user.id:
+            other = obj.found_ad.author
+        elif obj.found_ad.author_id == user.id:
+            other = obj.lost_ad.author
+        else:
+            return {}
+        name = f'{other.first_name} {other.last_name}'.strip() or 'Пользователь'
+        # Почту показываем только после того, как вторая сторона приняла запрос
+        shared = obj.status in (ReturnRequest.Status.CONTACT, ReturnRequest.Status.COMPLETED)
+        return {'id': other.id, 'name': name, 'email': other.email if shared else None}
