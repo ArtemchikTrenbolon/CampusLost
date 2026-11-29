@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import Ad, Match, ReturnRequest
+from .models import Ad, Match, Message, ReturnRequest
 
 
 class ReturnCreateSerializer(serializers.Serializer):
@@ -61,3 +61,27 @@ class ReturnRequestSerializer(serializers.ModelSerializer):
         # Почту показываем только после того, как вторая сторона приняла запрос
         shared = obj.status in (ReturnRequest.Status.CONTACT, ReturnRequest.Status.COMPLETED)
         return {'id': other.id, 'name': name, 'email': other.email if shared else None}
+
+class MessageSerializer(serializers.ModelSerializer):
+    sender_name = serializers.SerializerMethodField()
+    is_mine = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Message
+        fields = ('id', 'text', 'sender', 'sender_name', 'is_mine', 'created_at')
+        read_only_fields = ('id', 'sender', 'sender_name', 'is_mine', 'created_at')
+
+    def get_sender_name(self, obj) -> str:
+        name = f'{obj.sender.first_name} {obj.sender.last_name}'.strip()
+        return name or 'Пользователь'
+
+    def get_is_mine(self, obj) -> bool:
+        return obj.sender_id == self.context['request'].user.id
+
+    def validate_text(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError('Сообщение не может быть пустым')
+        if len(value) > 1000:
+            raise serializers.ValidationError('Сообщение длиннее 1000 символов')
+        return value

@@ -1,13 +1,15 @@
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from .models import Ad, Notification, ReturnRequest
-from .serializers_returns import ReturnCreateSerializer, ReturnRequestSerializer
+from .models import Ad, Message, Notification, ReturnRequest
+from .serializers_returns import (MessageSerializer, ReturnCreateSerializer,
+                                  ReturnRequestSerializer)
 
 
 def _notify(user, text):
@@ -103,4 +105,71 @@ class ReturnRequestViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
         other, other_ad = _other_party(ret, request.user)
         _notify(other, f'Запрос возврата по объявлению «{other_ad.title}» отменён. '
                        'Объявление снова доступно в ленте.')
+        return Response(ReturnRequestSerializer(ret, context={'request': request}).data)
+
+    @extend_schema(methods=['GET'], responses=MessageSerializer(many=True))
+    @extend_schema(methods=['POST'], request=MessageSerializer, responses={201: MessageSerializer})
+    @action(detail=True, methods=['get', 'post'])
+    def messages(self, request, pk=None):
+        """Чат между сторонами: читать могут участники и модераторы, писать только участники."""
+        ret = self.get_object()
+
+        if request.method == 'GET':
+            qs = ret.messages.select_related('sender')
+            return Response(MessageSerializer(qs, many=True, context={'request': request}).data)
+
+        if not _is_participant(ret, request.user):
+            return Response({'detail': 'Писать в чат могут только участники возврата'},
+                            status=status.HTTP_403_FORBIDDEN)
+        if ret.status != ReturnRequest.Status.CONTACT:
+            return Response({'detail': 'Чат доступен после того, как вторая сторона приняла запрос'},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        serializer = MessageSerializer(data=request.data, context={'request': request})
+        serializer.is_valid(raise_exception=True)
+        message = serializer.save(return_request=ret, sender=request.user)
+
+        other, other_ad = _other_party(ret, request.user)
+        _notify(other, f'Новое сообщение по возврату «{other_ad.title}»')
+        return Response(MessageSerializer(message, context={'request': request}).data,
+                        status=status.HTTP_201_CREATED)
+
+    @extend_schema(request=None, responses=ReturnRequestSerializer)
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def confirm(self, request, pk=None):
+        """Подтвердить передачу (нашедший) или получение (потерявший). Нужны оба подтверждения."""
+        ret = self.get_object()
+        if not _is_participant(ret, request.user):
+            return Response({'detail': 'Подтверждать может только участник возврата'},
+                            status=status.HTTP_403_FORBIDDEN)
+        if ret.status != ReturnRequest.Status.CONTACT:
+            return Response({'detail': 'Подтверждение доступно после установки контакта'},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        is_owner = ret.lost_ad.author_id == request.user.id
+        if (is_owner and ret.owner_confirmed) or (not is_owner and ret.finder_confirmed):
+            return Response({'detail': 'Вы уже подтвердили'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if is_owner:
+            ret.owner_confirmed = True
+        else:
+            ret.finder_confirmed = True
+
+        other, other_ad = _other_party(ret, request.user)
+        if ret.owner_confirmed and ret.finder_confirmed:
+            ret.status = ReturnRequest.Status.COMPLETED
+            ret.completed_at = timezone.now()
+            (Ad.objects
+             .filter(id__in=[ret.lost_ad_id, ret.found_ad_id])
+             .update(status=Ad.Status.RETURNED))
+            _notify(ret.lost_ad.author, f'Возврат по объявлению «{ret.lost_ad.title}» завершён. '
+                                        'Оставьте отзыв о второй стороне.')
+            _notify(ret.found_ad.author, f'Возврат по объявлению «{ret.found_ad.title}» завершён. '
+                                         'Оставьте отзыв о второй стороне.')
+        else:
+            who = 'Владелец подтвердил получение вещи' if is_owner else 'Нашедший подтвердил передачу вещи'
+            _notify(other, f'{who} («{other_ad.title}»). Подтвердите и вы, чтобы завершить возврат.')
+
+        ret.save()
         return Response(ReturnRequestSerializer(ret, context={'request': request}).data)
