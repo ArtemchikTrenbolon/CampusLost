@@ -1,0 +1,141 @@
+{% extends 'base.html' %}
+{% block title %}Личный кабинет | CampusLost{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h1 class="h3 mb-0" id="profileName">Личный кабинет</h1>
+    <div class="text-muted small" id="profileMeta"></div>
+  </div>
+  <a href="/ads/new/" class="btn btn-primary">Подать объявление</a>
+</div>
+
+<div class="row g-3 mb-4" id="statsRow"></div>
+
+<ul class="nav nav-tabs mb-3" role="tablist">
+  <li class="nav-item" role="presentation">
+    <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tabAds" type="button" role="tab">Мои объявления</button>
+  </li>
+  <li class="nav-item" role="presentation">
+    <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabReturns" type="button" role="tab">Мои возвраты</button>
+  </li>
+</ul>
+
+<div class="tab-content">
+  <div class="tab-pane fade show active" id="tabAds" role="tabpanel"></div>
+  <div class="tab-pane fade" id="tabReturns" role="tabpanel"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  if (!API.getToken()) {
+    window.location.href = '/login/';
+  }
+
+  const ROLE_LABEL = { user: 'Пользователь', moderator: 'Модератор', admin: 'Администратор' };
+  const AD_STATUS_BADGE = {
+    pending: 'bg-warning text-dark',
+    active: 'bg-primary',
+    in_return: 'bg-info text-dark',
+    returned: 'bg-success',
+    removed: 'bg-secondary',
+  };
+  const TYPE_BADGE = { lost: 'bg-danger', found: 'bg-success' };
+  const RET_BADGE = {
+    requested: 'bg-warning text-dark',
+    contact: 'bg-info text-dark',
+    completed: 'bg-success',
+    cancelled: 'bg-secondary',
+  };
+  const MY_ROLE_LABEL = { owner: 'Вы потеряли вещь', finder: 'Вы нашли вещь' };
+
+  function escapeHtml(text) {
+    const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return String(text ?? '').replace(/[&<>"']/g, ch => map[ch]);
+  }
+
+  async function loadProfile() {
+    const me = await API.request('/auth/me/');
+    const fullName = `${me.first_name} ${me.last_name}`.trim() || me.email;
+    document.getElementById('profileName').textContent = fullName;
+    document.getElementById('profileMeta').textContent =
+      [me.email, me.group_name, ROLE_LABEL[me.role]].filter(Boolean).join(' · ');
+  }
+
+  async function loadStats() {
+    const s = await API.request('/cabinet/stats/');
+    const rating = s.rating_avg !== null ? `${s.rating_avg} ★` : '—';
+    const cards = [
+      ['Всего объявлений', s.ads_total, `активных: ${s.ads_active}`],
+      ['Возвращено вещей', s.returns_completed, `в процессе: ${s.returns_in_progress}`],
+      ['Рейтинг честности', rating, s.reviews_count ? `отзывов: ${s.reviews_count}` : 'пока нет отзывов'],
+      ['Новых уведомлений', s.unread_notifications, 'непрочитанные'],
+    ];
+    document.getElementById('statsRow').innerHTML = cards.map(([label, value, hint]) => `
+      <div class="col-6 col-lg-3">
+        <div class="card shadow-sm h-100">
+          <div class="card-body">
+            <div class="text-muted small">${label}</div>
+            <div class="fs-3 fw-semibold">${escapeHtml(value)}</div>
+            <div class="text-muted small">${escapeHtml(hint)}</div>
+          </div>
+        </div>
+      </div>`).join('');
+  }
+
+  async function loadAds() {
+    const box = document.getElementById('tabAds');
+    const ads = await API.request('/ads/mine/');
+    if (ads.length === 0) {
+      box.innerHTML = '<div class="text-muted py-4">У вас пока нет объявлений. <a href="/ads/new/">Подать первое</a></div>';
+      return;
+    }
+    box.innerHTML = '<div class="list-group shadow-sm">' + ads.map(ad => `
+      <a href="/ads/${ad.id}/" class="list-group-item list-group-item-action">
+        <div class="d-flex justify-content-between align-items-start gap-2">
+          <div>
+            <span class="badge ${TYPE_BADGE[ad.type] || 'bg-secondary'}">${escapeHtml(ad.type_display)}</span>
+            <span class="badge ${AD_STATUS_BADGE[ad.status] || 'bg-secondary'}">${escapeHtml(ad.status_display)}</span>
+            <div class="fw-semibold mt-1">${escapeHtml(ad.title)}</div>
+            <div class="small text-muted">${escapeHtml(ad.category_name)} · ${escapeHtml(ad.building_name)}</div>
+          </div>
+          <div class="small text-muted text-nowrap">${new Date(ad.event_date).toLocaleDateString('ru-RU')}</div>
+        </div>
+      </a>`).join('') + '</div>';
+  }
+
+  async function loadReturns() {
+    const box = document.getElementById('tabReturns');
+    const all = await API.request('/returns/');
+    // модератор видит все возвраты, а в кабинете нужны только свои
+    const returns = all.filter(r => r.my_role !== 'moderator');
+    if (returns.length === 0) {
+      box.innerHTML = '<div class="text-muted py-4">Возвратов пока нет. Они появятся, когда вы свяжетесь с автором подходящего объявления.</div>';
+      return;
+    }
+    box.innerHTML = '<div class="list-group shadow-sm">' + returns.map(r => `
+      <a href="/returns/${r.id}/" class="list-group-item list-group-item-action">
+        <div class="d-flex justify-content-between align-items-start gap-2">
+          <div>
+            <span class="badge ${RET_BADGE[r.status] || 'bg-secondary'}">${escapeHtml(r.status_display)}</span>
+            <div class="fw-semibold mt-1">${escapeHtml(r.lost_ad_title)} ↔ ${escapeHtml(r.found_ad_title)}</div>
+            <div class="small text-muted">${escapeHtml(MY_ROLE_LABEL[r.my_role] || '')} · ${escapeHtml((r.other_user || {}).name || '')}</div>
+          </div>
+          <div class="small text-muted text-nowrap">${new Date(r.created_at).toLocaleDateString('ru-RU')}</div>
+        </div>
+      </a>`).join('') + '</div>';
+  }
+
+  function safe(promise, boxId) {
+    promise.catch(err => {
+      document.getElementById(boxId).innerHTML =
+        `<div class="text-danger py-3">${escapeHtml(API.formatError(err))}</div>`;
+    });
+  }
+
+  safe(loadProfile(), 'profileMeta');
+  safe(loadStats(), 'statsRow');
+  safe(loadAds(), 'tabAds');
+  safe(loadReturns(), 'tabReturns');
+</script>
+{% endblock %}
