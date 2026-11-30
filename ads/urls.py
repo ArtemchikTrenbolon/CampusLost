@@ -1,11 +1,12 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from . import views, views_cabinet, views_returns
+from . import views, views_cabinet, views_moderation, views_returns
 
 router = DefaultRouter()
 router.register('ads', views.AdViewSet, basename='ad')
 router.register('returns', views_returns.ReturnRequestViewSet, basename='return')
+router.register('moderation/ads', views_moderation.ModerationAdViewSet, basename='moderation-ad')
 
 urlpatterns = [
     path('categories/', views.CategoryListView.as_view(), name='categories'),
