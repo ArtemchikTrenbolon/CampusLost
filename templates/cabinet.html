@@ -11,18 +11,60 @@
 
 <div class="row g-3 mb-4" id="statsRow"></div>
 
-<ul class="nav nav-tabs mb-3" role="tablist">
+<ul class="nav nav-tabs mb-3 flex-nowrap overflow-auto" role="tablist">
   <li class="nav-item" role="presentation">
-    <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tabAds" type="button" role="tab">Мои объявления</button>
+    <button class="nav-link active text-nowrap" data-bs-toggle="tab" data-bs-target="#tabAds" type="button" role="tab">Мои объявления</button>
   </li>
   <li class="nav-item" role="presentation">
-    <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabReturns" type="button" role="tab">Мои возвраты</button>
+    <button class="nav-link text-nowrap" data-bs-toggle="tab" data-bs-target="#tabReturns" type="button" role="tab">Мои возвраты</button>
+  </li>
+  <li class="nav-item" role="presentation">
+    <button class="nav-link text-nowrap" data-bs-toggle="tab" data-bs-target="#tabNotifications" type="button" role="tab">
+      Уведомления <span class="badge bg-danger rounded-pill d-none" id="notifBadge"></span>
+    </button>
+  </li>
+  <li class="nav-item" role="presentation">
+    <button class="nav-link text-nowrap" data-bs-toggle="tab" data-bs-target="#tabReviews" type="button" role="tab">Отзывы обо мне</button>
+  </li>
+  <li class="nav-item" role="presentation">
+    <button class="nav-link text-nowrap" data-bs-toggle="tab" data-bs-target="#tabSettings" type="button" role="tab">Настройки</button>
   </li>
 </ul>
 
 <div class="tab-content">
   <div class="tab-pane fade show active" id="tabAds" role="tabpanel"></div>
   <div class="tab-pane fade" id="tabReturns" role="tabpanel"></div>
+  <div class="tab-pane fade" id="tabNotifications" role="tabpanel"></div>
+  <div class="tab-pane fade" id="tabReviews" role="tabpanel"></div>
+  <div class="tab-pane fade" id="tabSettings" role="tabpanel">
+    <div class="card shadow-sm" style="max-width: 520px;">
+      <div class="card-body">
+        <div id="settingsMsg" class="alert d-none"></div>
+        <form id="settingsForm">
+          <div class="row">
+            <div class="col-sm-6 mb-3">
+              <label for="sFirst" class="form-label">Имя</label>
+              <input type="text" class="form-control" id="sFirst" required>
+            </div>
+            <div class="col-sm-6 mb-3">
+              <label for="sLast" class="form-label">Фамилия</label>
+              <input type="text" class="form-control" id="sLast" required>
+            </div>
+          </div>
+          <div class="mb-3">
+            <label for="sGroup" class="form-label">Учебная группа</label>
+            <input type="text" class="form-control" id="sGroup" placeholder="Например, РИ-310001">
+          </div>
+          <div class="mb-3">
+            <label for="sEmail" class="form-label">Почта</label>
+            <input type="email" class="form-control" id="sEmail" disabled>
+            <div class="form-text">Почту изменить нельзя, она используется для входа.</div>
+          </div>
+          <button type="submit" class="btn btn-primary">Сохранить</button>
+        </form>
+      </div>
+    </div>
+  </div>
 </div>
 {% endblock %}
 
@@ -54,12 +96,19 @@
     return String(text ?? '').replace(/[&<>"']/g, ch => map[ch]);
   }
 
-  async function loadProfile() {
-    const me = await API.request('/auth/me/');
+    function fillProfile(me) {
     const fullName = `${me.first_name} ${me.last_name}`.trim() || me.email;
     document.getElementById('profileName').textContent = fullName;
     document.getElementById('profileMeta').textContent =
       [me.email, me.group_name, ROLE_LABEL[me.role]].filter(Boolean).join(' · ');
+    document.getElementById('sFirst').value = me.first_name;
+    document.getElementById('sLast').value = me.last_name;
+    document.getElementById('sGroup').value = me.group_name || '';
+    document.getElementById('sEmail').value = me.email;
+  }
+
+  async function loadProfile() {
+    fillProfile(await API.request('/auth/me/'));
   }
 
   async function loadStats() {
@@ -125,6 +174,83 @@
         </div>
       </a>`).join('') + '</div>';
   }
+  
+  function stars(n) {
+    return '★'.repeat(n) + '☆'.repeat(5 - n);
+  }
+
+  async function loadNotifications() {
+    const box = document.getElementById('tabNotifications');
+    const items = await API.request('/notifications/');
+    const unread = items.filter(n => !n.is_read).length;
+
+    const badge = document.getElementById('notifBadge');
+    badge.textContent = unread;
+    badge.classList.toggle('d-none', unread === 0);
+
+    if (items.length === 0) {
+      box.innerHTML = '<div class="text-muted py-4">Уведомлений пока нет.</div>';
+      return;
+    }
+    box.innerHTML = `
+      <div class="d-flex justify-content-end mb-2">
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="readAllBtn" ${unread ? '' : 'disabled'}>
+          Отметить все прочитанными
+        </button>
+      </div>
+      <div class="list-group shadow-sm">` + items.map(n => `
+        <div class="list-group-item ${n.is_read ? '' : 'list-group-item-primary'}">
+          <div>${escapeHtml(n.text)}</div>
+          <div class="small text-muted">${new Date(n.created_at).toLocaleString('ru-RU')}</div>
+        </div>`).join('') + '</div>';
+
+    document.getElementById('readAllBtn').addEventListener('click', async () => {
+      await API.request('/notifications/read-all/', { method: 'POST' });
+      await Promise.all([loadNotifications(), loadStats()]);
+      refreshNavBadge();
+    });
+  }
+
+  async function loadReviews() {
+    const box = document.getElementById('tabReviews');
+    const reviews = await API.request('/cabinet/reviews/');
+    if (reviews.length === 0) {
+      box.innerHTML = '<div class="text-muted py-4">Отзывов пока нет. Они появятся после завершённых возвратов.</div>';
+      return;
+    }
+    box.innerHTML = '<div class="list-group shadow-sm">' + reviews.map(r => `
+      <div class="list-group-item">
+        <div class="d-flex justify-content-between">
+          <span class="text-warning fs-5">${stars(r.rating)}</span>
+          <span class="small text-muted">${new Date(r.created_at).toLocaleDateString('ru-RU')}</span>
+        </div>
+        <div class="small fw-semibold">${escapeHtml(r.author_name)}</div>
+        <div>${escapeHtml(r.comment) || '<span class="text-muted">Без комментария</span>'}</div>
+      </div>`).join('') + '</div>';
+  }
+
+  document.getElementById('settingsForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const msg = document.getElementById('settingsMsg');
+    try {
+      const me = await API.request('/auth/me/', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          first_name: document.getElementById('sFirst').value.trim(),
+          last_name: document.getElementById('sLast').value.trim(),
+          group_name: document.getElementById('sGroup').value.trim(),
+        }),
+      });
+      API.setAuth(API.getToken(), me);  // обновляем имя в браузере
+      fillProfile(me);
+      renderNav();
+      msg.className = 'alert alert-success';
+      msg.textContent = 'Профиль обновлён';
+    } catch (err) {
+      msg.className = 'alert alert-danger';
+      msg.textContent = API.formatError(err);
+    }
+  });
 
   function safe(promise, boxId) {
     promise.catch(err => {
@@ -137,5 +263,7 @@
   safe(loadStats(), 'statsRow');
   safe(loadAds(), 'tabAds');
   safe(loadReturns(), 'tabReturns');
+  safe(loadNotifications(), 'tabNotifications');
+  safe(loadReviews(), 'tabReviews');
 </script>
 {% endblock %}
