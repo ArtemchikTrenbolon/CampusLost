@@ -138,7 +138,13 @@ class AdViewSet(viewsets.ModelViewSet):
                                      context={'request': request, 'own_type': ad.type})
         return Response(serializer.data)
 
-
+    @extend_schema(responses=AdSerializer(many=True))
+    @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
+    def mine(self, request):
+        """Все мои объявления в любых статусах."""
+        queryset = self.get_queryset().filter(author=request.user)
+        return Response(AdSerializer(queryset, many=True, context={'request': request}).data)
+    
 class CategoryListView(generics.ListAPIView):
     queryset = Category.objects.all()
     serializer_class = CategorySerializer
