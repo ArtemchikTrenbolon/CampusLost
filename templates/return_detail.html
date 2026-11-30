@@ -80,6 +80,10 @@
       : '<span class="badge bg-secondary">ожидается</span>';
   }
 
+  function stars(n) {
+    return '★'.repeat(n) + '☆'.repeat(5 - n);
+  }
+
   function renderSteps(r) {
     const idx = STEPS.findIndex(s => s.key === r.status);
     document.getElementById('steps').innerHTML = STEPS.map((s, i) => {
@@ -125,7 +129,31 @@
       parts.push('<button class="btn btn-outline-danger" data-action="cancel">Отменить возврат</button>');
     } else if (r.status === 'completed') {
       const date = r.completed_at ? new Date(r.completed_at).toLocaleString('ru-RU') : '';
-      parts.push(`<p class="text-success mb-0">Возврат завершён ${escapeHtml(date)}. Спасибо, что помогли вернуть вещь!</p>`);
+      parts.push(`<p class="text-success">Возврат завершён ${escapeHtml(date)}. Спасибо, что помогли вернуть вещь!</p>`);
+      if (r.my_review) {
+        parts.push(`
+          <div class="border-top pt-3">
+            <div class="small text-muted">Ваш отзыв о второй стороне</div>
+            <div class="fs-5 text-warning">${stars(r.my_review.rating)}</div>
+            <div>${escapeHtml(r.my_review.comment)}</div>
+          </div>`);
+      } else {
+        parts.push(`
+          <form id="reviewForm" class="border-top pt-3">
+            <div class="fw-semibold mb-2">Оцените честность второй стороны</div>
+            <select class="form-select mb-2" id="reviewRating" required>
+              <option value="">Выберите оценку</option>
+              <option value="5">5: всё отлично</option>
+              <option value="4">4: хорошо</option>
+              <option value="3">3: нормально</option>
+              <option value="2">2: плохо</option>
+              <option value="1">1: очень плохо</option>
+            </select>
+            <textarea class="form-control mb-2" id="reviewComment" rows="2" maxlength="500"
+                      placeholder="Комментарий (необязательно)"></textarea>
+            <button type="submit" class="btn btn-primary">Отправить отзыв</button>
+          </form>`);
+      }
     } else {
       parts.push('<p class="text-muted mb-0">Возврат отменён. Объявления снова доступны в ленте.</p>');
     }
@@ -240,6 +268,25 @@
       input.value = '';
       lastMsgCount = -1;
       await loadMessages();
+    } catch (err) {
+      alert(API.formatError(err));
+    }
+  });
+  
+    document.getElementById('actions').addEventListener('submit', async (e) => {
+    if (e.target.id !== 'reviewForm') return;
+    e.preventDefault();
+    const rating = Number(document.getElementById('reviewRating').value);
+    if (!rating) return;
+    try {
+      await API.request(`/returns/${retId}/review/`, {
+        method: 'POST',
+        body: JSON.stringify({
+          rating,
+          comment: document.getElementById('reviewComment').value.trim(),
+        }),
+      });
+      await refresh(true);
     } catch (err) {
       alert(API.formatError(err));
     }

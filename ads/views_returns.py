@@ -7,9 +7,9 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from .models import Ad, Message, Notification, ReturnRequest
+from .models import Ad, Message, Notification, ReturnRequest, Review
 from .serializers_returns import (MessageSerializer, ReturnCreateSerializer,
-                                  ReturnRequestSerializer)
+                                  ReturnRequestSerializer, ReviewSerializer)
 
 
 def _notify(user, text):
@@ -173,3 +173,24 @@ class ReturnRequestViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
 
         ret.save()
         return Response(ReturnRequestSerializer(ret, context={'request': request}).data)
+
+    @extend_schema(request=ReviewSerializer, responses={201: ReviewSerializer})
+    @action(detail=True, methods=['post'])
+    def review(self, request, pk=None):
+        """Оценить вторую сторону после завершённого возврата (один отзыв от каждого участника)."""
+        ret = self.get_object()
+        if not _is_participant(ret, request.user):
+            return Response({'detail': 'Оставить отзыв может только участник возврата'},
+                            status=status.HTTP_403_FORBIDDEN)
+        if ret.status != ReturnRequest.Status.COMPLETED:
+            return Response({'detail': 'Отзыв можно оставить после завершения возврата'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if Review.objects.filter(return_request=ret, author=request.user).exists():
+            return Response({'detail': 'Вы уже оставили отзыв'}, status=status.HTTP_400_BAD_REQUEST)
+
+        serializer = ReviewSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        target, target_ad = _other_party(ret, request.user)
+        review = serializer.save(return_request=ret, author=request.user, target_user=target)
+        _notify(target, f'Вам оставили отзыв по возврату «{target_ad.title}»: {review.rating} из 5')
+        return Response(ReviewSerializer(review).data, status=status.HTTP_201_CREATED)

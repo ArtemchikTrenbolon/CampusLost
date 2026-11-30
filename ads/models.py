@@ -129,6 +129,8 @@ class Review(models.Model):
     rating = models.PositiveSmallIntegerField()  # 1..5
     comment = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        unique_together = ('return_request', 'author')  # один отзыв от участника на возврат
 
 
 class Notification(models.Model):

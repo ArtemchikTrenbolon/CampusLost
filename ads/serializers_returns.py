@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import Ad, Match, Message, ReturnRequest
+from .models import Ad, Match, Message, ReturnRequest, Review
 
 
 class ReturnCreateSerializer(serializers.Serializer):
@@ -32,13 +32,14 @@ class ReturnRequestSerializer(serializers.ModelSerializer):
     my_role = serializers.SerializerMethodField()
     other_user = serializers.SerializerMethodField()
     is_initiator = serializers.SerializerMethodField()
+    my_review = serializers.SerializerMethodField()
 
     class Meta:
         model = ReturnRequest
         fields = (
             'id', 'lost_ad', 'lost_ad_title', 'found_ad', 'found_ad_title',
             'status', 'status_display', 'finder_confirmed', 'owner_confirmed',
-            'my_role', 'is_initiator', 'other_user', 'created_at', 'completed_at',
+            'my_role', 'is_initiator', 'other_user', 'my_review', 'created_at', 'completed_at',
         )
         read_only_fields = fields
 
@@ -52,6 +53,13 @@ class ReturnRequestSerializer(serializers.ModelSerializer):
 
     def get_is_initiator(self, obj) -> bool:
         return obj.initiator_id == self.context['request'].user.id
+
+    def get_my_review(self, obj) -> dict | None:
+        user = self.context['request'].user
+        review = next((r for r in obj.reviews.all() if r.author_id == user.id), None)
+        if not review:
+            return None
+        return {'rating': review.rating, 'comment': review.comment}
 
     def get_other_user(self, obj) -> dict:
         user = self.context['request'].user
@@ -89,3 +97,11 @@ class MessageSerializer(serializers.ModelSerializer):
         if len(value) > 1000:
             raise serializers.ValidationError('Сообщение длиннее 1000 символов')
         return value
+
+class ReviewSerializer(serializers.ModelSerializer):
+    rating = serializers.IntegerField(min_value=1, max_value=5)
+
+    class Meta:
+        model = Review
+        fields = ('id', 'rating', 'comment', 'created_at')
+        read_only_fields = ('id', 'created_at')
