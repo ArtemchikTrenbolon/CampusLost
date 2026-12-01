@@ -3,6 +3,8 @@ function renderNav() {
 
   document.querySelectorAll('.guest-only').forEach(el => el.classList.toggle('d-none', !!user));
   document.querySelectorAll('.auth-only').forEach(el => el.classList.toggle('d-none', !user));
+  const isModerator = !!user && ['moderator', 'admin'].includes(user.role);
+  document.querySelectorAll('.moderator-only').forEach(el => el.classList.toggle('d-none', !isModerator));
 
   const nameEl = document.getElementById('navUserName');
   if (nameEl && user) {

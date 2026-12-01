@@ -1,0 +1,187 @@
+{% extends 'base.html' %}
+{% block title %}Модерация | CampusLost{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Модерация объявлений</h1>
+
+<ul class="nav nav-pills mb-3" id="statusTabs">
+  <li class="nav-item">
+    <button class="nav-link active" data-status="pending" type="button">
+      На проверке <span class="badge bg-danger rounded-pill d-none" id="pendingBadge"></span>
+    </button>
+  </li>
+  <li class="nav-item"><button class="nav-link" data-status="active" type="button">Активные</button></li>
+  <li class="nav-item"><button class="nav-link" data-status="removed" type="button">Снятые</button></li>
+</ul>
+
+<div id="modError" class="alert alert-danger d-none"></div>
+<div id="modList"></div>
+
+<div class="modal fade" id="removeModal" tabindex="-1" aria-labelledby="removeModalTitle" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title h5" id="removeModalTitle">Снять объявление</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть"></button>
+      </div>
+      <div class="modal-body">
+        <p class="mb-2" id="removeAdTitle"></p>
+        <label for="removeReason" class="form-label">Причина (увидит автор)</label>
+        <textarea class="form-control" id="removeReason" rows="3" maxlength="500"
+                  placeholder="Например: нет описания, невозможно опознать вещь"></textarea>
+        <div class="text-danger small mt-1 d-none" id="removeReasonError"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
+        <button type="button" class="btn btn-danger" id="removeConfirmBtn">Снять объявление</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const currentUser = API.getUser();
+  if (!API.getToken()) {
+    window.location.href = '/login/';
+  } else if (!currentUser || !['moderator', 'admin'].includes(currentUser.role)) {
+    window.location.href = '/';
+  }
+
+  const TYPE_BADGE = { lost: 'bg-danger', found: 'bg-success' };
+  const STATUS_BADGE = {
+    pending: 'bg-warning text-dark',
+    active: 'bg-primary',
+    in_return: 'bg-info text-dark',
+    returned: 'bg-success',
+    removed: 'bg-secondary',
+  };
+  const EMPTY_TEXT = {
+    pending: 'Нет объявлений, ожидающих проверки.',
+    active: 'Активных объявлений нет.',
+    removed: 'Снятых объявлений нет.',
+  };
+
+  let currentStatus = 'pending';
+  let removeAdId = null;
+  const listBox = document.getElementById('modList');
+  const errorBox = document.getElementById('modError');
+  const modal = new bootstrap.Modal(document.getElementById('removeModal'));
+
+  function escapeHtml(text) {
+    const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return String(text ?? '').replace(/[&<>"']/g, ch => map[ch]);
+  }
+
+  function cardHtml(ad) {
+    const photo = ad.photos.length
+      ? `<img src="${escapeHtml(ad.photos[0].image)}" class="match-img" alt="${escapeHtml(ad.title)}">`
+      : '<div class="match-img match-noimg">Нет фото</div>';
+    let buttons = '';
+    if (ad.status === 'pending') {
+      buttons += `<button type="button" class="btn btn-sm btn-success me-2" data-act="approve" data-id="${ad.id}">Одобрить</button>`;
+    }
+    if (ad.status !== 'removed' && ad.status !== 'returned') {
+      buttons += `<button type="button" class="btn btn-sm btn-outline-danger" data-act="remove"
+                          data-id="${ad.id}" data-title="${escapeHtml(ad.title)}">Снять</button>`;
+    }
+    return `
+      <div class="card shadow-sm mb-3">
+        <div class="d-flex">
+          ${photo}
+          <div class="card-body py-2">
+            <div class="mb-1">
+              <span class="badge ${TYPE_BADGE[ad.type] || 'bg-secondary'}">${escapeHtml(ad.type_display)}</span>
+              <span class="badge ${STATUS_BADGE[ad.status] || 'bg-secondary'}">${escapeHtml(ad.status_display)}</span>
+            </div>
+            <h2 class="h6 mb-1"><a href="/ads/${ad.id}/" target="_blank" rel="noopener">${escapeHtml(ad.title)}</a></h2>
+            <p class="small mb-1" style="white-space: pre-line;">${escapeHtml(ad.description) || '<span class="text-muted">Описание не указано</span>'}</p>
+            <div class="small text-muted mb-2">
+              ${escapeHtml(ad.category_name)} · ${escapeHtml(ad.building_name)} ·
+              ${new Date(ad.event_date).toLocaleDateString('ru-RU')} · автор: ${escapeHtml(ad.author_name)}
+            </div>
+            ${buttons}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  async function refreshPendingBadge() {
+    try {
+      const pending = await API.request('/moderation/ads/?status=pending');
+      const badge = document.getElementById('pendingBadge');
+      badge.textContent = pending.length;
+      badge.classList.toggle('d-none', pending.length === 0);
+    } catch (err) {
+      // счётчик необязателен
+    }
+  }
+
+  async function loadList() {
+    errorBox.classList.add('d-none');
+    try {
+      const ads = await API.request(`/moderation/ads/?status=${currentStatus}`);
+      listBox.innerHTML = ads.length
+        ? ads.map(cardHtml).join('')
+        : `<div class="text-muted py-4">${EMPTY_TEXT[currentStatus]}</div>`;
+    } catch (err) {
+      errorBox.textContent = API.formatError(err);
+      errorBox.classList.remove('d-none');
+    }
+  }
+
+  document.getElementById('statusTabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-status]');
+    if (!btn) return;
+    document.querySelectorAll('#statusTabs .nav-link').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentStatus = btn.dataset.status;
+    loadList();
+  });
+
+  listBox.addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn) return;
+    if (btn.dataset.act === 'approve') {
+      btn.disabled = true;
+      try {
+        await API.request(`/moderation/ads/${btn.dataset.id}/approve/`, { method: 'POST' });
+        await Promise.all([loadList(), refreshPendingBadge()]);
+      } catch (err) {
+        alert(API.formatError(err));
+        btn.disabled = false;
+      }
+    } else {
+      removeAdId = btn.dataset.id;
+      document.getElementById('removeAdTitle').textContent = `«${btn.dataset.title}»`;
+      document.getElementById('removeReason').value = '';
+      document.getElementById('removeReasonError').classList.add('d-none');
+      modal.show();
+    }
+  });
+
+  document.getElementById('removeConfirmBtn').addEventListener('click', async () => {
+    const reason = document.getElementById('removeReason').value.trim();
+    const reasonError = document.getElementById('removeReasonError');
+    if (reason.length < 5) {
+      reasonError.textContent = 'Укажите причину (минимум 5 символов)';
+      reasonError.classList.remove('d-none');
+      return;
+    }
+    try {
+      await API.request(`/moderation/ads/${removeAdId}/remove/`, {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      });
+      modal.hide();
+      await Promise.all([loadList(), refreshPendingBadge()]);
+    } catch (err) {
+      reasonError.textContent = API.formatError(err);
+      reasonError.classList.remove('d-none');
+    }
+  });
+
+  loadList();
+  refreshPendingBadge();
+</script>
+{% endblock %}
