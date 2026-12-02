@@ -29,6 +29,7 @@ python manage.py runserver
 Демо-пользователи (пароль `DemoPass123`): `ivan.sidorov@example.com`, `ekaterina.volkova@example.com`, `anna.petrova@example.com`, модератор `maria.kuznetsova@example.com`.
 
 ## Схема базы данных
-![Схема БД]<img width="2198" height="1195" alt="db_shema" src="https://github.com/user-attachments/assets/ac423662-5074-4dc6-ae9a-168355acf48b" />
+![Схема БД]<img width="2188" height="1185" alt="db_shema" src="https://github.com/user-attachments/assets/4888a412-910d-412f-80f2-a20e1275f5df" />
+
 
 
